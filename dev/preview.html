@@ -41,20 +41,25 @@
     addItem({ month: monthAdd_(cur, 4), name: 'Annual membership', category: 'Other', amount: 200 });
     var m = getMonth(cur);
     markPaid(m.items.filter(function (i) { return i.name === 'Phone'; })[0].id, true);
-    // Some history so the pace comparison and the three-month card have real data behind them.
-    // A few months of dated balance updates so the Over time chart has a line to draw.
-    var m2 = monthAdd_(cur, -2), m1 = monthAdd_(cur, -1);
-    [[m2, '01', 6100], [m2, '09', 5400], [m2, '18', 5050], [m2, '27', 4800],
-     [m1, '02', 7300], [m1, '11', 6200], [m1, '19', 5100], [m1, '28', 4600]].forEach(function (b) {
-      setBalance(b[0], b[2], b[0] + '-' + b[1]);
-    });
+    // A few months of dated balance updates, with each salary landing a few days early (on the 28th).
+    var m3 = monthAdd_(cur, -3), m2 = monthAdd_(cur, -2), m1 = monthAdd_(cur, -1);
+    setBalance(m3, 9800, m3 + '-28', { amount: 5200, on: m3 + '-28' });
+    [[m2, '02', 7900], [m2, '09', 6900], [m2, '18', 5600], [m2, '27', 4800]].forEach(function (b) { setBalance(b[0], b[2], b[0] + '-' + b[1]); });
+    setBalance(m2, 10050, m2 + '-28', { amount: 5250, on: m2 + '-28' });
+    [[m1, '02', 7300], [m1, '11', 6200], [m1, '19', 5100], [m1, '27', 3900]].forEach(function (b) { setBalance(b[0], b[2], b[0] + '-' + b[1]); });
+    setBalance(m1, 9350, m1 + '-28', { amount: 5450, on: m1 + '-28' });
     getMonth(m2); getMonth(m1);
-    // earlier months' bills, some paid, so the Spending view has history
-    [[m2, 'Rent', 'Rent', 1500], [m2, 'Electricity', 'Bills', 140], [m2, 'Groceries top-up', 'Other', 310],
-     [m1, 'Electricity', 'Bills', 125], [m1, 'Car repair', 'Other', 620]].forEach(function (x) {
+    // earlier months' bills, paid on real dates, so Spending has history
+    [[m2, 'Rent', 'Rent', 1500, '01', 1], [m2, 'Electricity', 'Bills', 140, '06', 1], [m2, 'Internet', 'Bills', 60, '12', 1], [m2, 'Groceries top-up', 'Other', 310, '15', 0],
+     [m1, 'Rent', 'Rent', 1500, '01', 1], [m1, 'Electricity', 'Bills', 125, '06', 1], [m1, 'Internet', 'Bills', 60, '12', 1], [m1, 'Car repair', 'Other', 620, '20', 0]].forEach(function (x) {
       var it = addItem({ month: x[0], name: x[1], category: x[2], amount: x[3] });
       markPaid(it.id, true);
+      var row = __gasShim.book.sheets.Items.rows.filter(function (r) { return r[0] === it.id; })[0];
+      row[6] = x[0] + '-' + x[4];
+      if (x[5]) row[8] = 'seed-template';   // counts as a fixed bill
     });
+    // ?salaryin=1: next month's salary landed today, so safe to spend counts until the one after.
+    if (params0.get('salaryin')) setBalance(cur, 10650, getBootstrap().today, { amount: 5450, on: getBootstrap().today });
     if (params0.get('stale')) { var mrow = __gasShim.book.sheets.Months.rows.filter(function (r) { return r[0] === cur; })[0]; mrow[3] = monthAdd_(cur, -1) + '-28'; }
   }
   var params = new URLSearchParams(location.search);

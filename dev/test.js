@@ -126,9 +126,10 @@ console.log('balance / salary / reserve ok');
 var feb = '2027-02';
 var rentT = byName(g.getRecurring(), 'Rent');
 g.saveRecurring({ id: rentT.id, name: 'Rent', category: 'Rent', amount: 1500, every_n_months: 2, start_month: rentT.start_month, due_day: 31 }, { applyToPending: true });
-assert.strictEqual(byName(g.getMonth(cur).items, 'Rent').due_on, cur + '-30', 'pending row picks up the due day (Sep has 30 days)');
+function day31(mo) { return mo + '-' + g.lastDayOfMonth_(mo); }   // due day 31, clamped to the month's length
+assert.strictEqual(byName(g.getMonth(cur).items, 'Rent').due_on, day31(cur), 'pending row picks up the due day');
 var novRent = byName(g.getMonth(g.monthAdd_(cur, 2)).items, 'Rent');
-assert.strictEqual(novRent.due_on, g.monthAdd_(cur, 2) + '-30');
+assert.strictEqual(novRent.due_on, day31(g.monthAdd_(cur, 2)));
 var gift = g.addItem({ month: cur, name: 'Gift', category: 'Other', amount: 50, due_day: 20 });
 assert.strictEqual(gift.due_on, cur + '-20');
 g.updateItem(gift.id, { month: feb });
@@ -137,7 +138,7 @@ g.updateItem(gift.id, { due_day: 31 });
 assert.strictEqual(byName(g.getMonth(feb).items, 'Gift').due_on, feb + '-28', 'clamped to Feb');
 g.updateItem(gift.id, { due_day: '' });
 assert.strictEqual(byName(g.getMonth(feb).items, 'Gift').due_on, '', 'blank clears');
-assert.strictEqual(byName(g.getForecast(cur, 3)[2].items, 'Rent').due_on, g.monthAdd_(cur, 2) + '-30', 'projected rows carry due_on');
+assert.strictEqual(byName(g.getForecast(cur, 3)[2].items, 'Rent').due_on, day31(g.monthAdd_(cur, 2)), 'projected rows carry due_on');
 console.log('due dates ok');
 
 // Batch tick: one call, all rows, returned month recomputed.
@@ -260,6 +261,44 @@ var seeded = g.__gasShim.book.sheets.Balances.rows;
 assert.ok(seeded.length >= 2, 'log created with header plus backfilled rows');
 assert.strictEqual(seeded[0].join(','), 'date,balance,month,logged_at');
 console.log('balance backfill ok');
+
+// Next month's salary lands early: it is recorded for that month only and its bills count now.
+var nm = g.monthAdd_(cur, 1), d28 = cur + '-28';
+assert.strictEqual(g.getMonth(cur).salaryIn, null, 'no early salary yet');
+var usual = g.getForecast(cur, 3)[2].salary;
+var sm = g.setBalance(cur, 20000, d28, { amount: 5450, on: d28 });
+var nmRow = g.findMonth_(nm);
+assert.strictEqual(Number(nmRow.salary), 5450, 'typed amount becomes next month\'s salary');
+assert.strictEqual(nmRow.salary_on, d28);
+assert.strictEqual(nmRow.expanded, 'yes', 'next month\'s bills are expanded so they can be counted');
+assert.ok(sm.salaryIn && sm.salaryIn.month === nm && sm.salaryIn.amount === 5450);
+assert.ok(sm.ahead.length > 0, 'next month bills listed');
+var aheadSum = Array.prototype.reduce.call(sm.ahead, function (a, i) { return a + i.amount; }, 0);
+assert.strictEqual(sm.salaryIn.pending, aheadSum);
+assert.strictEqual(sm.left, 20000 - sm.totals.pending - aheadSum - sm.reserveTotal, 'safe to spend covers until next salary');
+assert.strictEqual(sm.nextSalary, nm + '-28');
+assert.strictEqual(Number(nmRow.balance), 20000, 'next month starts from this balance');
+var fs3 = g.getForecast(cur, 3);
+assert.strictEqual(fs3[1].salary, 5450);
+assert.strictEqual(fs3[1].running, fs3[0].running - fs3[1].expenses - fs3[1].reserve, 'salary already in the balance is not added twice');
+assert.strictEqual(fs3[2].salary, usual, 'later months keep the usual salary');
+g.setBalance(cur, 19800, cur + '-29');
+assert.strictEqual(Number(g.findMonth_(nm).balance), 19800, 'a later update moves next month\'s balance too');
+g.setBalance(cur, 1, cur + '-20');
+assert.strictEqual(Number(g.findMonth_(nm).balance), 19800, 'an older-dated update does not');
+var hsal = g.getHistory();
+assert.ok(Array.prototype.some.call(hsal.salaryDays, function (x) { return x.month === nm && x.on === d28 && x.amount === 5450; }));
+var lastPer = hsal.periods[hsal.periods.length - 1], curPer = hsal.periods[hsal.periods.length - 2];
+assert.strictEqual(lastPer.month, nm); assert.strictEqual(lastPer.start, d28);
+assert.strictEqual(curPer.month, cur); assert.strictEqual(curPer.end, d28);
+assert.strictEqual(curPer.endBal, 1, 'last balance logged before the salary date');
+var hm = hsal.months[hsal.months.length - 1];
+assert.strictEqual(hm.fixed + hm.oneoff, hm.planned);
+assert.strictEqual(Object.keys(hm.cats).reduce(function (a, k) { return a + hm.cats[k]; }, 0), hm.planned);
+g.setSalary(nm, 5450, '');
+assert.strictEqual(g.getMonth(cur).salaryIn, null, 'clearing the received date undoes it');
+g.setSalary(nm, 5450, d28);
+console.log('early salary ok');
 
 // Viewer cannot write, can read.
 g.__gasShim.setViewer('someone@else.com');

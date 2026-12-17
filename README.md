@@ -32,7 +32,7 @@ tick bills as you pay them, and see what's left to spend.
 
 | Tab | What it shows |
 |---|---|
-| **This month** | **Safe to spend** = bank balance − unpaid bills − reserve, with the daily pace until payday and a comparison with last month once there is history. Bills are grouped by when they are due: **Overdue**, **This week**, **Later**, and a collapsed **Paid** summary. One tap marks a bill paid (with undo); **Tick several** marks a batch in one go with one undo. A category glance bar shows where the month goes and filters the list. |
+| **This month** | **Safe to spend** = bank balance − unpaid bills until your next salary − reserve, with the daily pace until then. Bills are grouped by when they are due: **Overdue**, **This week**, **Later**, and a collapsed **Paid** summary. One tap marks a bill paid (with undo); **Tick several** marks a batch in one go with one undo. A category glance bar shows where the month goes and filters the list. |
 | **Ahead** | The next 6 or 12 months as a running-balance line, one row per month with the month-over-month change, and one-offs (a fridge, a trip) shown as chips inside the month they land in. Months you have not opened yet are projected from your templates. |
 | **Calendar** | Every payment on the day it is due or was paid. Tap a day to see it, tick from there, and see the next seven days. Overdue days are red, paid ones green, months you have not opened yet are shown faded. |
 | **Plan** | What every month is built from: **subscriptions** with their next renewal and a monthly and yearly total, the bills that repeat every month, the ones that come now and then, and the **reserve rule** you set once. |
@@ -42,15 +42,31 @@ get ticked there; Plan lists them sorted by next renewal, with a free-trial date
 delays the first charge. **Categories** can be added from any form's category picker, with a
 colour, and are stored in the Settings tab like everything else.
 
-**Over time** keeps every bank-balance update with its date and draws them as a line, so you
-can see how the balance moves across the month and from one payday to the next. Its second
-view, **Spending**, shows each month's bills as a bar with the paid part filled in. You can
-log a balance for an earlier date to fill in history.
+**Salary landing early.** When a balance you log in the last week of a month jumps a lot, the
+balance sheet shows one checkbox: *Did January's salary land?* Tick it and type what actually
+came in and when. That amount becomes January's salary (later months keep your usual), and
+safe to spend switches to *until your next salary*: December's leftovers and January's bills
+both come off, so you can log the balance the day the salary arrives instead of waiting for
+the 1st. January's bills show under the December list, and the salary date can also be set
+from the Salary sheet.
+
+Three cards show how things move:
+
+- **Balance**: every update you logged, over 7, 14, 30 or 60 days, with salary days marked.
+  A dashed line continues from today to the next salary with only the planned bills coming
+  out, and marks the lowest point you'll reach.
+- **Spending**: *Where it went* takes how far the balance fell between two salaries and splits
+  it into bills you ticked off and money that went on things not on the list. *Categories*
+  compares this month with your 3-month usual. *Fixed* splits each month into recurring and
+  one-off bills, so a creeping baseline shows up.
+- **Left before payday**: your last balance before each salary.
+
+You can log a balance for an earlier date to fill in history.
 
 Balance, salary and reserve are one tap each. A single eye button hides every amount while
 names, dates, overdue flags and ticking keep working. On a wide screen the tabs move into a
-left rail and This month gains a second column: balance freshness, where the month goes,
-safe-to-spend over the last three months, and what next month looks like.
+left rail and This month gains a second column: balance freshness, the Balance, Spending and
+Left before payday cards, subscriptions, and what next month looks like.
 
 ## Install (about ten minutes, no coding)
 
@@ -87,7 +103,10 @@ If you prefer `clasp`: `npx @google/clasp login`, copy `.clasp.json.example` to
 
 - **Balance is typed in, not synced.** You enter what the bank shows, when you check it.
   Twice a month is plenty: after payday and once mid-month. Every update is kept in the
-  `Balances` tab; the month's safe-to-spend uses the most recent one. When a sheet from an
+  `Balances` tab; the month's safe-to-spend uses the most recent one.
+- **Safe to spend follows the salary, months follow the calendar.** Once next month's salary
+  is marked as received, its bills count against today's balance, and the forecast doesn't
+  add that salary a second time. Planning, ticking and history stay by calendar month. When a sheet from an
   earlier version is opened, the tab is created and seeded with the balances already saved.
 - **A month is filled in the first time you open it.** Recurring templates become pending
   rows for that month. From then on the rows are independent of the template.
@@ -114,7 +133,7 @@ If you prefer `clasp`: `npx @google/clasp login`, copy `.clasp.json.example` to
 | Tab | Columns |
 |---|---|
 | `Items` | id, month, name, category, amount, status, paid_on, source, template, notes, due_on |
-| `Months` | month, salary, balance, balance_updated, expanded, reserve, left_snapshot |
+| `Months` | month, salary, balance, balance_updated, expanded, reserve, left_snapshot, salary_on (the date that month's salary arrived) |
 | `Recurring` | id, name, category, amount, every_n_months, start_month, end_month, active, due_day, kind, trial_ends |
 | `Settings` | key, value (`currency`, `categories`, `category_colors`, `reserve_monthly`) |
 | `Balances` | date, balance, month, logged_at — one row per balance update |

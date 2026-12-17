@@ -28,7 +28,7 @@ var INCOME = 'Income';
 
 // Columns are only ever appended (the sheet is hand-edited data); every later column is optional.
 var ITEM_COLS = ['id', 'month', 'name', 'category', 'amount', 'status', 'paid_on', 'source', 'template', 'notes', 'due_on'];
-var MONTH_COLS = ['month', 'salary', 'balance', 'balance_updated', 'expanded', 'reserve', 'left_snapshot'];
+var MONTH_COLS = ['month', 'salary', 'balance', 'balance_updated', 'expanded', 'reserve', 'left_snapshot', 'salary_on'];
 var REC_COLS = ['id', 'name', 'category', 'amount', 'every_n_months', 'start_month', 'end_month', 'active', 'due_day', 'kind', 'trial_ends'];
 var SETTINGS_COLS = ['key', 'value'];
 var BAL_COLS = ['date', 'balance', 'month', 'logged_at'];
@@ -174,7 +174,20 @@ function getMonth(month) {
   var balance = m.balance === '' ? null : Number(m.balance);
   var months = readRows_(SHEET_MONTHS, MONTH_COLS);
   var reserveTotal = reserveTotal_(months, month);
-  var left = balance === null ? null : balance - pending - reserveTotal;
+  // Next month's salary already in the account (it landed early): its bills, up to the
+  // following salary, come off safe-to-spend too, so the number never spends next month's rent.
+  var nextM = monthAdd_(month, 1), nrow = null, monthMap = {};
+  months.forEach(function (r) { monthMap[r.month] = r; if (r.month === nextM) nrow = r; });
+  var salaryIn = null, ahead = [], aheadPending = 0;
+  if (nrow && nrow.salary_on) {
+    var templates = readRows_(SHEET_RECURRING, REC_COLS);
+    ahead = joinTemplates_(monthItems_(nextM, templates, readRows_(SHEET_ITEMS, ITEM_COLS), monthMap))
+      .filter(function (it) { return it.status !== 'paid' && it.category !== INCOME; });
+    ahead.forEach(function (it) { aheadPending += it.amount; });
+    salaryIn = { month: nextM, amount: nrow.salary === '' ? null : Number(nrow.salary), on: nrow.salary_on, pending: aheadPending };
+  }
+  var nextSalary = salaryIn ? nextSalaryAfter_(salaryIn.on) : (m.salary_on ? nextSalaryAfter_(m.salary_on) : '');
+  var left = balance === null ? null : balance - pending - aheadPending - reserveTotal;
   // Remember what safe-to-spend was, so later months can compare against real history.
   if (left !== null && isOwner_() && Number(m.left_snapshot) !== left) {
     m.left_snapshot = left;
@@ -198,6 +211,10 @@ function getMonth(month) {
     reserveMonthly: reserveRule_(),
     items: items,
     totals: { pending: pending, paid: paid },
+    salary_on: m.salary_on || '',
+    salaryIn: salaryIn,
+    ahead: ahead,
+    nextSalary: nextSalary,
     left: left,
     history: history,
     isOwner: isOwner_()
@@ -235,6 +252,9 @@ function getForecast(fromMonth, count) {
 
   var out = [];
   var running = null;
+  var nextIn = monthMap[monthAdd_(fromMonth, 1)];
+  var startRow = monthMap[fromMonth];
+  var salaryAlreadyIn = !!(nextIn && nextIn.salary_on && startRow && startRow.balance !== '');   // landed early, so it is inside the balance
   for (var i = 0; i < count; i++) {
     var month = monthAdd_(fromMonth, i);
     var mrow = monthMap[month];
@@ -265,7 +285,7 @@ function getForecast(fromMonth, count) {
       var bal = mrow && mrow.balance !== '' ? Number(mrow.balance) : null;
       running = bal === null ? net : bal - pending - reserveTotal_(months, month);
     } else {
-      running += net;
+      running += (i === 1 && salaryAlreadyIn && running !== null) ? net - salary : net;
     }
     out.push({
       month: month, salary: salary, expenses: expenses, pending: pending, paid: paid, reserve: reserve,
@@ -447,13 +467,18 @@ function deleteItem(id) {
  * Record the bank balance. Every call is kept in the Balances log; the Months row holds the
  * latest one for that month. `on` (YYYY-MM-DD, optional) records a balance for an earlier date.
  */
-function setBalance(month, balance, on) {
+/**
+ * salary (optional) = {amount, on}: next month's salary landed with this balance. It becomes
+ * next month's salary (only that month; later months keep the usual) and its date is kept.
+ */
+function setBalance(month, balance, on, salary) {
   requireOwner_();
   month = normMonth_(month);
   var date = on ? normDate_(on) : todayStr();
+  var val = balance === '' || balance === null ? '' : num_(balance);
   return withLock_(function () {
     var m = ensureMonthRow_(month);
-    m.balance = balance === '' || balance === null ? '' : num_(balance);
+    m.balance = val;
     if (m.balance !== '') {
       logBalance_(date, m.balance, month);
       if (!m.balance_updated || date >= m.balance_updated) m.balance_updated = date;
@@ -462,8 +487,30 @@ function setBalance(month, balance, on) {
       m.balance_updated = todayStr();
     }
     writeRow_(SHEET_MONTHS, MONTH_COLS, m);
+    var nextM = monthAdd_(month, 1);
+    if (salary && salary.amount !== '' && salary.amount !== null && salary.amount !== undefined) {
+      var t = ensureMonth_(nextM);   // expands next month's bills so they can be counted
+      t.salary = num_(salary.amount);
+      t.salary_on = salary.on ? normDate_(salary.on) : date;
+      writeRow_(SHEET_MONTHS, MONTH_COLS, t);
+    }
+    // Once next month's salary is in, the account balance is next month's starting point too.
+    var nx = findMonth_(nextM);
+    if (nx && nx.salary_on && val !== '' && date >= nx.salary_on && (!nx.balance_updated || date >= nx.balance_updated)) {
+      nx.balance = val;
+      nx.balance_updated = date;
+      writeRow_(SHEET_MONTHS, MONTH_COLS, nx);
+    }
     return getMonth(month);
   });
+}
+
+/** Roughly when the salary after one received on `on` arrives: the same day next month. */
+function nextSalaryAfter_(on) {
+  var p = on.split('-');
+  var mo = monthAdd_(p[0] + '-' + p[1], 1);
+  var d = Math.min(Number(p[2]), lastDayOfMonth_(mo));
+  return mo + '-' + (d < 10 ? '0' : '') + d;
 }
 
 function latestLoggedFor_(month) {
@@ -475,36 +522,74 @@ function latestLoggedFor_(month) {
 }
 
 /**
- * History for the "Over time" card: every logged balance (oldest first) and, per month on
- * record, what was planned and what was paid.
+ * History for the Balance / Spending / Left before payday cards.
+ *  points      every logged balance, oldest first
+ *  salaryDays  months whose salary has a received date
+ *  periods     pay periods (salary date to the next salary date; the 1st of the month when no
+ *              date is known): first and last balance in it and the bills ticked off in it
+ *  months      per month up to the current one: planned, paid, fixed (recurring) vs one-off,
+ *              and planned by category
  */
 function getHistory() {
   requireReady_();
+  var today = todayStr();
   var points = readRows_(SHEET_BALANCES, BAL_COLS)
     .filter(function (r) { return r.date && r.balance !== ''; })
     .map(function (r) { return { date: r.date, balance: Number(r.balance), month: r.month, row: r._row }; })
     .sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.row - b.row; })
     .map(function (p) { return { date: p.date, balance: p.balance, month: p.month }; });
-  var cur = todayStr().slice(0, 7);
+  var cur = today.slice(0, 7);
+  var monthRows = readRows_(SHEET_MONTHS, MONTH_COLS);
+  var salaries = {}, salaryOn = {};
+  monthRows.forEach(function (m) {
+    if (m.salary !== '') salaries[m.month] = Number(m.salary);
+    if (m.salary_on) salaryOn[m.month] = m.salary_on;
+  });
+  var items = readRows_(SHEET_ITEMS, ITEM_COLS).filter(function (it) { return it.category !== INCOME; });
+
   var byMonth = {};
-  readRows_(SHEET_ITEMS, ITEM_COLS).forEach(function (it) {
+  items.forEach(function (it) {
     if (it.month > cur) return;
-    var b = byMonth[it.month] = byMonth[it.month] || { month: it.month, planned: 0, paid: 0 };
+    var b = byMonth[it.month] = byMonth[it.month] || { month: it.month, planned: 0, paid: 0, fixed: 0, oneoff: 0, cats: {} };
     b.planned += it.amount;
     if (it.status === 'paid') b.paid += it.amount;
+    if (it.template) b.fixed += it.amount; else b.oneoff += it.amount;
+    b.cats[it.category] = (b.cats[it.category] || 0) + it.amount;
   });
-  var salaries = {};
-  readRows_(SHEET_MONTHS, MONTH_COLS).forEach(function (m) { if (m.salary !== '') salaries[m.month] = Number(m.salary); });
   var months = Object.keys(byMonth).sort().map(function (k) { var b = byMonth[k]; b.salary = salaries[k] || 0; return b; });
-  return { points: points, months: months, today: todayStr() };
+
+  function boundary(mo) { return salaryOn[mo] || (mo + '-01'); }
+  var lastP = salaryOn[monthAdd_(cur, 1)] ? monthAdd_(cur, 1) : cur;
+  var firstP = monthAdd_(cur, -6);
+  if (points.length && points[0].date.slice(0, 7) > firstP) firstP = points[0].date.slice(0, 7);
+  var periods = [];
+  for (var mo = firstP; mo <= lastP; mo = monthAdd_(mo, 1)) {
+    var s = boundary(mo), e = boundary(monthAdd_(mo, 1));
+    var inP = points.filter(function (p) { return p.date >= s && p.date < e; });
+    var paid = 0;
+    items.forEach(function (it) {
+      if (it.status !== 'paid') return;
+      var d = it.paid_on || boundary(it.month);
+      if (d >= s && d < e) paid += it.amount;
+    });
+    periods.push({
+      month: mo, start: s, end: e, ended: e <= today, salaryKnown: !!salaryOn[mo], nextKnown: !!salaryOn[monthAdd_(mo, 1)],
+      startBal: inP.length ? inP[0].balance : null, startDate: inP.length ? inP[0].date : '',
+      endBal: inP.length ? inP[inP.length - 1].balance : null, endDate: inP.length ? inP[inP.length - 1].date : '',
+      paid: paid
+    });
+  }
+  var salaryDays = Object.keys(salaryOn).sort().map(function (k) { return { month: k, on: salaryOn[k], amount: salaries[k] || null }; });
+  return { points: points, months: months, periods: periods, salaryDays: salaryDays, today: today };
 }
 
-function setSalary(month, salary) {
+function setSalary(month, salary, receivedOn) {
   requireOwner_();
   month = normMonth_(month);
   return withLock_(function () {
     var m = ensureMonthRow_(month);
     m.salary = salary === '' || salary === null ? '' : num_(salary);
+    if (receivedOn !== undefined) m.salary_on = receivedOn ? normDate_(receivedOn) : '';
     writeRow_(SHEET_MONTHS, MONTH_COLS, m);
     return getMonth(month);
   });
@@ -820,7 +905,7 @@ function clean_(col, v) {
   if (col === 'month' || col === 'start_month' || col === 'end_month') {
     return v === '' ? '' : normMonth_(v);
   }
-  if (col === 'paid_on' || col === 'balance_updated' || col === 'due_on' || col === 'trial_ends') {
+  if (col === 'paid_on' || col === 'balance_updated' || col === 'due_on' || col === 'trial_ends' || col === 'salary_on') {
     return v instanceof Date ? fmtDate_(v) : String(v).trim();
   }
   if (col === 'due_day' || col === 'left_snapshot') return v === '' ? '' : num_(v);
